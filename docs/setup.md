@@ -1,6 +1,6 @@
 # Локальный запуск
 
-Требуются Python 3.12, FFmpeg, FFprobe и запущенный локальный OpenAI-совместимый рантайм с Gemma 4 E4B Q4. Рантайм должен принимать `input_audio` и `image_url` в `/v1/chat/completions`. Для GGUF нужно загрузить совместимый мультимодальный проектор. [Веса Unsloth](https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF), [мультимодальный режим llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md)
+Требуются Python 3.12, FFmpeg, FFprobe и запущенный локальный OpenAI-совместимый рантайм с Gemma 4 E4B Q4. Рантайм должен поддерживать `input_audio`, `image_url` и формат ответа `json_schema` в `/v1/chat/completions`. Для GGUF нужно загрузить совместимый мультимодальный проектор. [Веса Unsloth](https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF), [мультимодальный режим llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md)
 
 ## Сервис обработки
 
