@@ -1,0 +1,29 @@
+# Локальный запуск
+
+Требуются Python 3.12, FFmpeg, FFprobe и запущенный локальный OpenAI-совместимый рантайм с Gemma 4 E4B Q4. Рантайм должен принимать `input_audio` и `image_url` в `/v1/chat/completions`. Для GGUF нужно загрузить совместимый мультимодальный проектор. [Веса Unsloth](https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF), [мультимодальный режим llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md)
+
+## Сервис обработки
+
+1. Установи зависимости в отдельное виртуальное окружение командой `python -m pip install -r requirements.txt`.
+2. Скачай и распакуй [модель сегментации pyannote 3.0](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2). Скачай [модель голосовых эмбеддингов 3D-Speaker](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx).
+3. Задай переменные среды и из корня репозитория запусти `python -m uvicorn transcriber:app --host 127.0.0.1 --port 8765`.
+
+| Переменная | Значение |
+| --- | --- |
+| `GEMMA_BASE_URL` | Базовый URL локального рантайма, например `http://127.0.0.1:8081/v1` |
+| `GEMMA_MODEL` | Идентификатор модели из `GET /v1/models` |
+| `GEMMA_API_KEY_FILE` | Путь к текстовому файлу с ключом, если рантайм требует авторизацию |
+| `DIARIZATION_SEGMENTATION` | Абсолютный путь к `model.onnx` из архива сегментации |
+| `DIARIZATION_EMBEDDING` | Абсолютный путь к ONNX-файлу 3D-Speaker |
+| `FFMPEG`, `FFPROBE` | Пути к утилитам, если их нет в `PATH` |
+
+## Open WebUI
+
+1. В отдельном окружении установи Open WebUI командой `python -m pip install open-webui==0.13.5`.
+2. Задай `DATA_DIR` для данных этой установки и `WEBUI_SECRET_KEY` для подписи сессий. Для автономного запуска задай `OFFLINE_MODE=true`, `HF_HUB_OFFLINE=1`, `ENABLE_OLLAMA_API=false`, `ENABLE_OPENAI_API=false`, `BYPASS_EMBEDDING_AND_RETRIEVAL=true` и `RAG_FILE_MAX_SIZE=200`.
+3. Из корня репозитория запусти `python -m uvicorn openwebui_app:app --host 127.0.0.1 --port 8080`. На Windows добавь `--loop none`. Эта точка входа предназначена для отдельного экземпляра под транскрибатор и направляет загруженные файлы в хранилище без предварительной обработки. Если сервис запущен на другом локальном порту, задай `TRANSCRIBER_URL` перед запуском Open WebUI.
+4. В Open WebUI создай Pipe Function с идентификатором `local_transcriber`, именем «Локальный транскрибатор» и содержимым `openwebui_pipe.py`. Активируй функцию. В обычном чате выбери модель и прикрепи один файл. [Настройка Pipe Function](https://docs.openwebui.com/features/extensibility/plugin/functions/pipe/)
+
+Принимаются WAV, MP3, M4A, MP4 и MKV до 200 МиБ и 2 часов. Для видео агент выборочно анализирует кадры. Короткие события между кадрами могут отсутствовать в резюме. Исходный файл остаётся в хранилище вложений Open WebUI, а промежуточные данные сервиса очищаются после обработки.
+
+В Open WebUI 0.13.5 на Windows запуск может завершиться ошибкой `FileNotFoundError` при создании временного каталога в `/tmp`. В установленном пакете Open WebUI удали аргумент `dir='/tmp'` у вызова `tempfile.mkdtemp(prefix='open-webui-', dir='/tmp')`, чтобы Python использовал системный временный каталог.
