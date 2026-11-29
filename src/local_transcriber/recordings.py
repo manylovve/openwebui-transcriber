@@ -56,7 +56,8 @@ def run(state, scope, record):
     except JobPaused:
         yield {"error": f"Задание приостановлено. /продолжить {identifier}"}
     except MediaError as error:
-        store.transition(scope, identifier, "running", "failed")
+        if store.transition(scope, identifier, "running", "failed"):
+            store.media_path(identifier, suffix).unlink(missing_ok=True)
         yield {"error": str(error)}
     finally:
         for previous in ("running", "cancelling"):

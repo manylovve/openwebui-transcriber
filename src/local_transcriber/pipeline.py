@@ -11,6 +11,9 @@ from .utils.markdown import render_plain
 from .utils.timecodes import timestamp
 
 
+ASR_CONTEXT_SAMPLES = RATE // 8
+
+
 class Transcriber:
     def __init__(self):
         self.gemma = Gemma()
@@ -23,7 +26,11 @@ class Transcriber:
         windows = speech_windows(turns, len(samples))
         total = sum((stop - start + 29 * RATE - 1) // (29 * RATE) for start, stop, _ in windows)
         completed = 0
-        for start, stop, speakers in windows:
+        for index, (start, stop, speakers) in enumerate(windows):
+            previous_end = windows[index - 1][1] if index else 0
+            next_start = windows[index + 1][0] if index + 1 < len(windows) else len(samples)
+            context_start = max(previous_end, start - ASR_CONTEXT_SAMPLES)
+            context_end = min(next_start, stop + ASR_CONTEXT_SAMPLES)
             for offset in range(start, stop, 29 * RATE):
                 completed += 1
                 end = min(offset + 29 * RATE, stop)
@@ -42,7 +49,9 @@ class Transcriber:
                         continue
                 segment["id"] = f"s{offset}"
                 try:
-                    segment["text"] = self.gemma.transcribe(samples[offset:end])
+                    audio_start = context_start if offset == start else offset
+                    audio_end = context_end if end == stop else end
+                    segment["text"] = self.gemma.transcribe(samples[audio_start:audio_end])
                 except (httpx.HTTPError, GemmaResponseError):
                     segment["error"] = True
                 if job and not segment.get("error"):
