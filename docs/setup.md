@@ -6,7 +6,7 @@
 
 1. Установи зависимости в отдельное виртуальное окружение командой `python -m pip install -r requirements.txt`.
 2. Скачай и распакуй [модель сегментации pyannote 3.0](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2). Скачай [модель голосовых эмбеддингов 3D-Speaker](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx).
-3. Задай переменные среды и из корня репозитория запусти `python -m uvicorn transcriber:app --host 127.0.0.1 --port 8765`.
+3. Задай переменные среды и из корня репозитория запусти `python -m uvicorn local_transcriber.api:app --app-dir src --host 127.0.0.1 --port 8765`.
 
 | Переменная | Значение |
 | --- | --- |
@@ -16,14 +16,25 @@
 | `DIARIZATION_SEGMENTATION` | Абсолютный путь к `model.onnx` из архива сегментации |
 | `DIARIZATION_EMBEDDING` | Абсолютный путь к ONNX-файлу 3D-Speaker |
 | `FFMPEG`, `FFPROBE` | Пути к утилитам, если их нет в `PATH` |
+| `TRANSCRIBER_TOKEN` | Общий случайный секрет сервиса и Open WebUI для хранения записей. Pipe также принимает путь к секрету через `TRANSCRIBER_TOKEN_FILE`. |
+| `TRANSCRIBER_DATA_DIR` | Каталог SQLite и исходников незавершённых заданий. Используй постоянный каталог вне репозитория. |
 
 ## Open WebUI
 
 1. В отдельном окружении установи Open WebUI командой `python -m pip install open-webui==0.13.5`.
 2. Задай `DATA_DIR` для данных этой установки и `WEBUI_SECRET_KEY` для подписи сессий. Для автономного запуска задай `OFFLINE_MODE=true`, `HF_HUB_OFFLINE=1`, `ENABLE_OLLAMA_API=false`, `ENABLE_OPENAI_API=false`, `BYPASS_EMBEDDING_AND_RETRIEVAL=true` и `RAG_FILE_MAX_SIZE=200`.
-3. Из корня репозитория запусти `python -m uvicorn openwebui_app:app --host 127.0.0.1 --port 8080`. На Windows добавь `--loop none`. Эта точка входа предназначена для отдельного экземпляра под транскрибатор и направляет загруженные файлы в хранилище без предварительной обработки. Если сервис запущен на другом локальном порту, задай `TRANSCRIBER_URL` перед запуском Open WebUI.
-4. В Open WebUI создай Pipe Function с идентификатором `local_transcriber`, именем «Локальный транскрибатор» и содержимым `openwebui_pipe.py`. Активируй функцию. В обычном чате выбери модель и прикрепи один файл. [Настройка Pipe Function](https://docs.openwebui.com/features/extensibility/plugin/functions/pipe/)
+3. Из корня репозитория запусти `python -m uvicorn integrations.openwebui.app:app --app-dir src --host 127.0.0.1 --port 8080`. На Windows добавь `--loop none`. Эта точка входа предназначена для отдельного экземпляра под транскрибатор и направляет загруженные файлы в хранилище без предварительной обработки. Если сервис запущен на другом локальном порту, задай `TRANSCRIBER_URL` перед запуском Open WebUI.
+4. В Open WebUI создай Pipe Function с идентификатором `local_transcriber`, именем «Локальный транскрибатор» и содержимым `src/integrations/openwebui/pipe.py`. Активируй функцию. В обычном чате выбери модель и прикрепи один файл. [Настройка Pipe Function](https://docs.openwebui.com/features/extensibility/plugin/functions/pipe/)
 
 Принимаются WAV, MP3, M4A, MP4 и MKV до 200 МиБ и 2 часов. Для видео агент выборочно анализирует кадры. Короткие события между кадрами могут отсутствовать в резюме. Исходный файл остаётся в хранилище вложений Open WebUI, а промежуточные данные сервиса очищаются после обработки.
+
+В сохранённом чате можно задавать вопросы по записи обычным текстом. Команда `/записи` показывает ID. Если записей несколько, используй `/вопрос ID | вопрос`.
+
+- `/фрагменты ID` — показать ID фрагментов.
+- `/правка ID s… | новый текст` — исправить реплику.
+- `/спикер ID 2 | Имя` — переименовать спикера.
+- `/экспорт ID md` и `/экспорт ID srt` — получить ссылку на скачивание, действующую 15 минут.
+- `/отмена ID` и `/продолжить ID` — управлять заданием. Для отмены во время обработки отправь команду параллельным запросом в том же чате. После перезапуска сервиса приостановленное задание можно продолжить обычным сообщением.
+- `/удалить ID` — удалить сохранённый результат и промежуточный исходник, если он ещё есть. Вложение Open WebUI удаляется отдельно в интерфейсе.
 
 В Open WebUI 0.13.5 на Windows запуск может завершиться ошибкой `FileNotFoundError` при создании временного каталога в `/tmp`. В установленном пакете Open WebUI удали аргумент `dir='/tmp'` у вызова `tempfile.mkdtemp(prefix='open-webui-', dir='/tmp')`, чтобы Python использовал системный временный каталог.

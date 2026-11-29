@@ -1,0 +1,175 @@
+"""
+title: Локальный транскрибатор
+version: 0.1.0
+"""
+
+import json
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+
+from open_webui.models.chats import Chats
+from open_webui.models.files import Files
+
+
+class Pipe:
+    def __init__(self):
+        self.url = os.getenv("TRANSCRIBER_URL", "http://127.0.0.1:8765").rstrip("/")
+        parsed = urlsplit(self.url)
+        if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "::1", "localhost"}:
+            raise ValueError("TRANSCRIBER_URL must use a local HTTP address")
+        token_file = os.getenv("TRANSCRIBER_TOKEN_FILE")
+        self.token = Path(token_file).read_text(encoding="utf-8").strip() if token_file else os.getenv("TRANSCRIBER_TOKEN")
+
+    async def pipe(self, body, __files__, __user__, __metadata__, __event_emitter__=None, __task__=None):
+        if __task__:
+            return ""
+        current_message = __metadata__.get("user_message") or {}
+        attachments = current_message.get("files") or []
+        chat_id = __metadata__.get("chat_id")
+        message_id = __metadata__.get("user_message_id")
+        user_message = current_message.get("content")
+        if not isinstance(user_message, str):
+            user_message = next((item["content"] for item in reversed(body.get("messages", []))
+                                 if item.get("role") == "user" and isinstance(item.get("content"), str)), "")
+        user_message = user_message.strip()
+        saved_chat = await Chats.get_chat_by_id_and_user_id(chat_id, __user__["id"]) if chat_id else None
+        headers = {"X-Transcriber-Token": self.token, "X-Transcriber-User": __user__["id"],
+                   "X-Transcriber-Chat": chat_id} if self.token and saved_chat else {}
+        if headers and user_message.startswith("/"):
+            return await self.command(user_message, headers, __event_emitter__)
+        if not attachments and chat_id:
+            if saved_chat:
+                messages = saved_chat.chat.get("history", {}).get("messages", {})
+                assistant = messages.get(__metadata__.get("message_id"), {})
+                parent = messages.get(message_id or assistant.get("parentId"), {})
+                attachments = parent.get("files") or []
+        if not attachments and not current_message and not message_id:
+            attachments = __files__ or []
+        file_ids = {
+            attachment.get("id") or (attachment.get("file") or {}).get("id")
+            for attachment in attachments
+        } - {None, ""}
+        if not file_ids and headers and user_message:
+            return await self.command(user_message, headers, __event_emitter__)
+        if len(file_ids) != 1:
+            return "Прикрепи один аудио- или видеофайл в формате WAV, MP3, M4A, MP4 или MKV."
+        file_id = next(iter(file_ids))
+        record = await Files.get_file_by_id_and_user_id(file_id, __user__["id"])
+        if not record or not record.path or not Path(record.path).is_file():
+            return "Не удалось открыть исходный файл. Загрузи его заново."
+        if __event_emitter__:
+            await __event_emitter__({
+                "type": "status",
+                "data": {"description": "Обрабатываю запись локально", "done": False},
+            })
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(10800, connect=5), trust_env=False) as client:
+                with Path(record.path).open("rb") as source:
+                    async with client.stream(
+                        "POST", self.url + ("/recordings" if headers else "/transcribe/events"),
+                        headers=headers,
+                        files={"file": (record.filename, source, "application/octet-stream")},
+                    ) as response:
+                        if response.is_error:
+                            await response.aread()
+                            return self.error(response)
+                        async for line in response.aiter_lines():
+                            if not line:
+                                continue
+                            event = json.loads(line)
+                            if "result" in event:
+                                result = event["result"]
+                                identifier = result.get("recording")
+                                return result["markdown"] + (f"\n\nЗапись `{identifier}`" if identifier else "")
+                            if "error" in event:
+                                return event["error"]
+                            if "status" in event and __event_emitter__:
+                                await __event_emitter__({
+                                    "type": "status",
+                                    "data": {"description": event["status"], "done": False},
+                                })
+            return "Локальный сервис завершил запрос без результата."
+        except (OSError, httpx.HTTPError, json.JSONDecodeError):
+            return "Локальный сервис транскрибации недоступен или обработка прервалась."
+        finally:
+            if __event_emitter__:
+                await __event_emitter__({
+                    "type": "status",
+                    "data": {"description": "Обработка завершена", "done": True},
+                })
+
+    async def command(self, message, headers, emitter):
+        name, _, args = message.partition(" ")
+        commands = {
+            "/записи": "list", "/вопрос": "ask", "/фрагменты": "segments",
+            "/правка": "edit", "/спикер": "rename", "/экспорт": "export",
+            "/отмена": "cancel", "/удалить": "delete", "/продолжить": "resume",
+        }
+        action = commands.get(name)
+        data = {"action": action or "ask"}
+        if action in {"edit", "rename"}:
+            prefix, separator, value = args.partition("|")
+            fields = prefix.split()
+            if not separator or len(fields) != 2 or not value.strip():
+                return f"Формат команды `{name} ID_записи ID_фрагмента_или_номер_спикера | новый текст`."
+            data.update(recording=fields[0], target=fields[1], text=value.strip())
+        elif action == "export":
+            fields = args.split()
+            if len(fields) != 2:
+                return "Формат команды `/экспорт ID_записи md` или `/экспорт ID_записи srt`."
+            data.update(recording=fields[0], target=fields[1])
+        elif action == "ask":
+            identifier, separator, question = args.partition("|")
+            if not separator or not identifier.strip() or not question.strip():
+                return "Формат команды `/вопрос ID_записи | вопрос`."
+            data.update(recording=identifier.strip(), text=question.strip())
+        elif action in {"segments", "delete", "cancel", "resume"}:
+            identifier = args.strip()
+            if len(identifier) != 32 or any(char not in "0123456789abcdef" for char in identifier):
+                return f"Формат команды `{name} ID_записи`."
+            data["recording"] = identifier
+        elif action is None:
+            data["text"] = message
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(10800, connect=5), trust_env=False, headers=headers) as client:
+                if action == "resume":
+                    async with client.stream("POST", f"{self.url}/recordings/{identifier}/resume") as response:
+                        if response.is_error:
+                            await response.aread()
+                            return self.error(response)
+                        async for line in response.aiter_lines():
+                            if not line:
+                                continue
+                            event = json.loads(line)
+                            if "result" in event:
+                                return event["result"]["markdown"] + f"\n\nЗапись `{identifier}`"
+                            if "error" in event:
+                                return event["error"]
+                            if emitter and "status" in event:
+                                await emitter({"type": "status", "data": {"description": event["status"], "done": False}})
+                    return "Обработка завершилась без результата."
+                response = await client.post(self.url + "/recordings/action", json=data)
+                if response.is_error:
+                    return self.error(response)
+                result = response.json()
+                if "export" in result:
+                    return f"[Скачать {data['target'].upper()}]({self.url}/recordings/download/{result['export']})"
+                return result["markdown"]
+        except (httpx.HTTPError, ValueError):
+            return "Локальный сервис транскрибации недоступен."
+        finally:
+            if action == "resume" and emitter:
+                await emitter({"type": "status", "data": {"description": "Обработка завершена", "done": True}})
+
+    @staticmethod
+    def error(response):
+        try:
+            detail = response.json().get("detail")
+            if isinstance(detail, str):
+                return detail
+        except ValueError:
+            pass
+        return "Локальный сервис не смог выполнить запрос."
