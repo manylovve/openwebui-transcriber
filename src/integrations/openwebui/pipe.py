@@ -5,6 +5,7 @@ version: 0.1.0
 
 import json
 import os
+import html
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -65,6 +66,7 @@ class Pipe:
                 "type": "status",
                 "data": {"description": "Обрабатываю запись локально", "done": False},
             })
+        completed = False
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(10800, connect=5), trust_env=False) as client:
                 with Path(record.path).open("rb") as source:
@@ -83,7 +85,10 @@ class Pipe:
                             if "result" in event:
                                 result = event["result"]
                                 identifier = result.get("recording")
-                                return result["markdown"] + (f"\n\nЗапись `{identifier}`" if identifier else "")
+                                completed = True
+                                if identifier:
+                                    return await self.result_with_downloads(client, result, identifier, record.filename, headers)
+                                return result["markdown"] + "\n\nЧтобы сохранить отчёт, скопируйте ответ или используйте сохранённый чат."
                             if "error" in event:
                                 return event["error"]
                             if "status" in event and __event_emitter__:
@@ -98,8 +103,25 @@ class Pipe:
             if __event_emitter__:
                 await __event_emitter__({
                     "type": "status",
-                    "data": {"description": "Обработка завершена", "done": True},
+                    "data": {"description": "Обработка завершена" if completed else "Обработка остановлена", "done": True},
                 })
+
+    async def result_with_downloads(self, client, result, identifier, filename, headers):
+        links = []
+        for kind, label in (("md", "Скачать отчёт (.md)"), ("srt", "Скачать субтитры (.srt)")):
+            try:
+                response = await client.post(
+                    self.url + "/recordings/action", headers=headers,
+                    json={"action": "export", "recording": identifier, "target": kind},
+                )
+                response.raise_for_status()
+                token = response.json()["export"]
+                links.append(f"[{label}]({self.url}/recordings/download/{token})")
+            except (httpx.HTTPError, KeyError, ValueError):
+                pass
+        name = html.escape(filename, quote=False).replace("[", "\\[").replace("]", "\\]")
+        footer = " · ".join(links) if links else "Скачать отчёт можно командой /экспорт."
+        return f"**Файл:** {name}\n\n{result['markdown']}\n\n{footer}\n\nМожно задать вопрос по записи."
 
     async def command(self, message, headers, emitter):
         name, _, args = message.partition(" ")
@@ -145,7 +167,10 @@ class Pipe:
                                 continue
                             event = json.loads(line)
                             if "result" in event:
-                                return event["result"]["markdown"] + f"\n\nЗапись `{identifier}`"
+                                result = event["result"]
+                                return await self.result_with_downloads(
+                                    client, result, identifier, result.get("filename", "Запись"), headers,
+                                )
                             if "error" in event:
                                 return event["error"]
                             if emitter and "status" in event:

@@ -51,7 +51,7 @@ def run(state, scope, record):
                 if not store.finish(identifier, result):
                     raise JobPaused
                 store.media_path(identifier, suffix).unlink(missing_ok=True)
-                event = {"result": {**result, "recording": identifier}}
+                event = {"result": {**result, "recording": identifier, "filename": record["name"]}}
             yield event
     except JobPaused:
         yield {"error": f"Задание приостановлено. /продолжить {identifier}"}
@@ -121,14 +121,14 @@ def action(request: Request, command: Action):
     state = request.app.state
     store = state.storage
     rows = store.listing(scope)
-    listed = "\n".join(f"- `{row['id']}` — {render_plain(row['name'])} ({row['state']})" for row in rows)
+    listed = "\n".join(f"- {render_plain(row['name'])} — `{row['id']}` ({row['state']})" for row in rows)
     if command.action == "list":
         return {"markdown": listed or "В этом чате пока нет записей."}
     identifier = command.recording
     if not identifier:
         ready = [row for row in rows if row["state"] == "ready"]
         if len(ready) != 1:
-            return {"markdown": ("Укажи ID записи.\n\n" + listed) if ready else "В этом чате пока нет завершённых записей."}
+            return {"markdown": ("Выбери запись по названию и напиши `/вопрос ID | вопрос`.\n\n" + listed) if ready else "В этом чате пока нет завершённых записей."}
         identifier = ready[0]["id"]
     record = store.get(scope, identifier)
     if not record:
