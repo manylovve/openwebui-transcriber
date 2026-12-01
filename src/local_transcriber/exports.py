@@ -4,7 +4,13 @@ from hashlib import sha256
 from hmac import compare_digest, digest
 import json
 
+from .utils.markdown import render_plain
 from .utils.timecodes import timestamp
+
+
+def report_text(name, result):
+    duration = timestamp(result["duration"]) if result.get("duration") else "неизвестна"
+    return f"# {render_plain(name)}\n\nДлительность: {duration}\n\n{result['markdown']}\n"
 
 
 def subtitle_text(result):

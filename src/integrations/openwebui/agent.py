@@ -1,21 +1,15 @@
-"""
-title: Локальный транскрибатор
-version: 0.1.0
-"""
-
+import html
 import json
 import os
-import html
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 
-from open_webui.models.chats import Chats
 from open_webui.models.files import Files
 
 
-class Pipe:
+class Agent:
     def __init__(self):
         self.url = os.getenv("TRANSCRIBER_URL", "http://127.0.0.1:8765").rstrip("/")
         parsed = urlsplit(self.url)
@@ -24,45 +18,29 @@ class Pipe:
         token_file = os.getenv("TRANSCRIBER_TOKEN_FILE")
         self.token = Path(token_file).read_text(encoding="utf-8").strip() if token_file else os.getenv("TRANSCRIBER_TOKEN")
 
-    async def pipe(self, body, __files__, __user__, __metadata__, __event_emitter__=None, __task__=None):
-        if __task__:
-            return ""
-        current_message = __metadata__.get("user_message") or {}
-        attachments = current_message.get("files") or []
-        chat_id = __metadata__.get("chat_id")
-        message_id = __metadata__.get("user_message_id")
-        user_message = current_message.get("content")
-        if not isinstance(user_message, str):
-            user_message = next((item["content"] for item in reversed(body.get("messages", []))
-                                 if item.get("role") == "user" and isinstance(item.get("content"), str)), "")
+    async def respond(self, user_id, chat_id, user_message, attachments, emitter=None):
         user_message = user_message.strip()
-        saved_chat = await Chats.get_chat_by_id_and_user_id(chat_id, __user__["id"]) if chat_id else None
-        headers = {"X-Transcriber-Token": self.token, "X-Transcriber-User": __user__["id"],
-                   "X-Transcriber-Chat": chat_id} if self.token and saved_chat else {}
+        headers = {"X-Transcriber-Token": self.token, "X-Transcriber-User": user_id,
+                   "X-Transcriber-Chat": chat_id} if self.token and chat_id else {}
         if headers and user_message.startswith("/"):
-            return await self.command(user_message, headers, __event_emitter__)
-        if not attachments and chat_id:
-            if saved_chat:
-                messages = saved_chat.chat.get("history", {}).get("messages", {})
-                assistant = messages.get(__metadata__.get("message_id"), {})
-                parent = messages.get(message_id or assistant.get("parentId"), {})
-                attachments = parent.get("files") or []
-        if not attachments and not current_message and not message_id:
-            attachments = __files__ or []
+            return await self.command(user_message, headers, emitter)
         file_ids = {
             attachment.get("id") or (attachment.get("file") or {}).get("id")
             for attachment in attachments
         } - {None, ""}
         if not file_ids and headers and user_message:
-            return await self.command(user_message, headers, __event_emitter__)
+            return await self.command(user_message, headers, emitter)
         if len(file_ids) != 1:
-            return "Прикрепи один аудио- или видеофайл в формате WAV, MP3, M4A, MP4 или MKV."
+            return (
+                "Прикрепите один файл WAV, MP3, M4A, MP4 или MKV в сохранённом чате. "
+                f"Для обработки без чата откройте [Swagger]({self.url}/docs)."
+            )
         file_id = next(iter(file_ids))
-        record = await Files.get_file_by_id_and_user_id(file_id, __user__["id"])
+        record = await Files.get_file_by_id_and_user_id(file_id, user_id)
         if not record or not record.path or not Path(record.path).is_file():
             return "Не удалось открыть исходный файл. Загрузи его заново."
-        if __event_emitter__:
-            await __event_emitter__({
+        if emitter:
+            await emitter({
                 "type": "status",
                 "data": {"description": "Обрабатываю запись локально", "done": False},
             })
@@ -91,8 +69,8 @@ class Pipe:
                                 return result["markdown"] + "\n\nЧтобы сохранить отчёт, скопируйте ответ или используйте сохранённый чат."
                             if "error" in event:
                                 return event["error"]
-                            if "status" in event and __event_emitter__:
-                                await __event_emitter__({
+                            if "status" in event and emitter:
+                                await emitter({
                                     "type": "status",
                                     "data": {"description": event["status"], "done": False},
                                 })
@@ -100,8 +78,8 @@ class Pipe:
         except (OSError, httpx.HTTPError, json.JSONDecodeError):
             return "Локальный сервис транскрибации недоступен или обработка прервалась."
         finally:
-            if __event_emitter__:
-                await __event_emitter__({
+            if emitter:
+                await emitter({
                     "type": "status",
                     "data": {"description": "Обработка завершена" if completed else "Обработка остановлена", "done": True},
                 })
@@ -155,6 +133,7 @@ class Pipe:
             data["recording"] = identifier
         elif action is None:
             data["text"] = message
+        completed = False
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(10800, connect=5), trust_env=False, headers=headers) as client:
                 if action == "resume":
@@ -168,6 +147,7 @@ class Pipe:
                             event = json.loads(line)
                             if "result" in event:
                                 result = event["result"]
+                                completed = True
                                 return await self.result_with_downloads(
                                     client, result, identifier, result.get("filename", "Запись"), headers,
                                 )
@@ -187,7 +167,8 @@ class Pipe:
             return "Локальный сервис транскрибации недоступен."
         finally:
             if action == "resume" and emitter:
-                await emitter({"type": "status", "data": {"description": "Обработка завершена", "done": True}})
+                description = "Обработка завершена" if completed else "Обработка остановлена"
+                await emitter({"type": "status", "data": {"description": description, "done": True}})
 
     @staticmethod
     def error(response):

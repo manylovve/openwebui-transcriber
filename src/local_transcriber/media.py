@@ -32,7 +32,10 @@ class Media:
         try:
             result = subprocess.run(args, check=True, capture_output=True, timeout=45)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-            raise MediaError("Файл повреждён или его формат не поддерживается.") from error
+            raise MediaError(
+                "Файл повреждён или его формат не поддерживается. "
+                "Проверьте, открывается ли файл, и загрузите рабочую копию."
+            ) from error
         info = json.loads(result.stdout)
         duration = info.get("format", {}).get("duration")
         duration = float(duration) if duration not in (None, "N/A") else 0
@@ -44,8 +47,11 @@ class Media:
         args = [
             self.ffmpeg, "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe",
             "-f", demuxer, "-i", str(media), "-map", "0:a:0", "-ac", "1", "-ar", str(RATE),
-            "-t", str(MAX_SECONDS + 1), "-f", "s16le", "pipe:1",
         ]
+        if demuxer in {"mov", "matroska"}:
+            # Keep PCM samples on the media timeline across audio packet gaps and overlaps.
+            args += ["-af", f"aresample={RATE}:async=1:first_pts=0:min_hard_comp=0.001"]
+        args += ["-t", str(MAX_SECONDS + 1), "-f", "s16le", "pipe:1"]
         try:
             result = subprocess.run(args, check=True, capture_output=True, timeout=180)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:

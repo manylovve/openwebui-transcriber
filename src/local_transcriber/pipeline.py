@@ -63,7 +63,7 @@ class Transcriber:
         return segments
 
     def observe_frames(self, media, demuxer, duration):
-        count = min(6, max(1, int(duration / 20) + 1))
+        count = min(12, max(1, int(duration / 30) + 1))
         observations = []
         missed = 0
         for index in range(count):
@@ -85,7 +85,13 @@ class Transcriber:
                     {"type": "text", "text": "Одним или двумя предложениями по-русски передай читаемый текст и важные видимые детали. Описывай только то, что видно."},
                 ], 250)
                 if observation:
-                    observations.append(Source(timestamp(seconds), observation, visual=True))
+                    time = timestamp(seconds)
+                    previous = observations[-1] if observations else None
+                    if previous and " ".join(previous.text.casefold().split()) == " ".join(observation.casefold().split()):
+                        start = previous.time.split("–", 1)[0]
+                        observations[-1] = Source(f"{start}–{time}", previous.text, visual=True)
+                    else:
+                        observations.append(Source(time, observation, visual=True))
             except (httpx.HTTPError, GemmaResponseError, subprocess.SubprocessError):
                 missed += 1
         return observations, missed
@@ -102,6 +108,8 @@ class Transcriber:
         if "audio" in streams:
             yield {"status": "Извлекаю аудио и определяю спикеров"}
             samples = self.media.decode(media, demuxer)
+            if duration > 0:
+                samples = samples[:int(duration * RATE)]
             turns = self.diarization.speech(samples)
             if turns:
                 yield {"status": "Распознаю речь с помощью Gemma"}
@@ -120,7 +128,9 @@ class Transcriber:
             job.check()
         if segments or observations:
             yield {"status": "Составляю резюме"}
-        yield {"result": self.render(segments, observations, warnings, "audio" in streams)}
+        result = self.render(segments, observations, warnings, "audio" in streams)
+        result["duration"] = duration
+        yield {"result": result}
 
     def render(self, segments, observations, warnings, has_audio, speaker_names=None):
         warnings = list(warnings)

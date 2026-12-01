@@ -6,7 +6,7 @@
 
 ## Как работает агент
 
-1. **Open WebUI** — Python Pipe Function появляется в списке моделей, получает вложение из чата и передаёт его локальному сервису. Pipe показывает ход обработки и возвращает результат в тот же чат. [Документация Pipe Function](https://docs.openwebui.com/features/extensibility/plugin/functions/pipe/)
+1. **Open WebUI** — локальный OpenAI-совместимый провайдер объявляет агента «Локальный транскрибатор» в списке моделей. Агент получает вложение из сохранённого чата, показывает ход обработки и возвращает отчёт в тот же чат. FastAPI также принимает файлы напрямую через Swagger.
 2. **FFmpeg и FFprobe** — локальный сервис проверяет входной файл, извлекает звуковую дорожку и готовит монофонический WAV 16 кГц. Начальный набор форматов — WAV, MP3, M4A, MP4 и MKV. [Документация FFmpeg](https://ffmpeg.org/documentation.html)
 3. **Gemma 4 E4B-it Q4** — транскрибирует фрагменты аудио и составляет резюме по собранному тексту. Google указывает предел в 30 секунд на аудиовход, поэтому длинные записи делятся на части с привязкой ко времени исходного файла. Сначала проверяем установленный Unsloth Studio. При необходимости используем `llama-server` с GGUF Unsloth `UD-Q4_K_XL` и совместимым `mmproj`. Локальный Whisper остаётся запасным вариантом распознавания, если качество Gemma окажется недостаточным. [Карточка Gemma](https://huggingface.co/google/gemma-4-E4B-it), [GGUF Unsloth](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF), [мультимодальный режим llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md)
 4. **Диаризация** — sherpa-onnx с сегментацией pyannote 3.0 и эмбеддингами 3D-Speaker определяет интервалы речи и связывает их с голосами. Метки «Спикер 1», «Спикер 2» действуют в пределах записи. После загрузки весов диаризация выполняется автономно. [Документация sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/index.html)
@@ -25,7 +25,7 @@
 
 Код сервиса находится в `src/local_transcriber/`, интеграция Open WebUI — в `src/integrations/openwebui/`. Команды для работы с записью описаны в [инструкции запуска](docs/setup.md). Для приёмки этой итерации используем записи до 10 минут включительно.
 
-Для каждой функции заводим спецификацию с требованиями и критериями приёмки. При изменении требований сначала обновляем спецификацию. Порядок работы описан в [AGENTS.md](AGENTS.md), структура — в [шаблоне спецификации](specs/0000-template.md).
+Для каждой функции заводим спецификацию с требованиями и критериями приёмки. При изменении требований сначала обновляем спецификацию. [Порядок работы](AGENTS.md) · [Спецификация подключения агента](specs/0018-agent-api.md)
 
 ## Задачи
 
@@ -35,7 +35,7 @@
 | 2 | [Подготовить файлы и транскрибировать длинные записи](https://github.com/manylovve/openwebui-local-transcriber/issues/2) | Расшифровка аудио и видео с интервальными таймкодами |
 | 3 | [Добавить диаризацию](https://github.com/manylovve/openwebui-local-transcriber/issues/3) | Реплики с устойчивыми метками спикеров в рамках записи |
 | 4 | [Добавить резюме](https://github.com/manylovve/openwebui-local-transcriber/issues/4) | Ключевые темы и подтверждённые расшифровкой выводы |
-| 5 | [Подключить Pipe к Open WebUI](https://github.com/manylovve/openwebui-local-transcriber/issues/5) | Выбор модели, загрузка файла, прогресс и результат в чате |
+| 5 | [Подключить агента к Open WebUI](https://github.com/manylovve/openwebui-local-transcriber/issues/5) | Выбор модели, загрузка файла, прогресс и результат в чате |
 | 6 | [Проверить автономный запуск](https://github.com/manylovve/openwebui-local-transcriber/issues/6) | Инструкция и проверка MP3 и MP4 без доступа в интернет после установки |
 | 7 | [Учесть содержание кадров](https://github.com/manylovve/openwebui-local-transcriber/issues/7) | Визуальное резюме с таймкодами, в том числе для видео без аудио |
 

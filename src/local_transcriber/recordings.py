@@ -1,13 +1,14 @@
 import json
 from hmac import compare_digest
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 
 from . import questions
-from .exports import sign_export, subtitle_text, verify_export
+from .exports import report_text, sign_export, subtitle_text, verify_export
 from .gemma import GemmaResponseError
 from .jobs import Job, JobPaused
 from .media import FORMATS, MAX_BYTES, MediaError
@@ -191,6 +192,8 @@ def revise(state, scope, record, command):
         [warning for warning in result["warnings"] if warning != "Gemma не смогла составить резюме."],
         result["has_audio"], result["speaker_names"],
     )
+    if "duration" in result:
+        updated["duration"] = result["duration"]
     if not state.storage.revise(scope, record["id"], record["version"], updated):
         raise HTTPException(409, "Запись изменилась. Повтори правку.")
     return updated["markdown"]
@@ -207,8 +210,14 @@ def download(request: Request, token: str):
     if not record or not record["result"]:
         raise HTTPException(404)
     result = record["result"]
-    content = result["markdown"] + "\n" if kind == "md" else subtitle_text(result)
-    return Response(content, media_type="text/plain", headers={
-        "Content-Disposition": f'attachment; filename="transcript.{kind}"',
+    name = Path(record["name"]).stem or "transcript"
+    safe_name = "".join(c if c.isalnum() or c in " -_." else "_" for c in name).strip(" .")[:100] or "transcript"
+    if kind == "md":
+        content = report_text(record["name"], result)
+    else:
+        content = subtitle_text(result)
+    filename = quote(safe_name + "." + kind, safe="")
+    return Response(content, media_type="text/markdown" if kind == "md" else "text/plain", headers={
+        "Content-Disposition": f"attachment; filename=\"transcript.{kind}\"; filename*=UTF-8''{filename}",
         "Cache-Control": "no-store",
     })

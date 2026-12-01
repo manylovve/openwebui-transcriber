@@ -1,4 +1,5 @@
 import json
+import httpx
 
 from .gemma import GemmaResponseError
 from .utils.markdown import render_plain
@@ -73,51 +74,53 @@ class Summaries:
         return claims[:10]
 
     def summarize(self, sources):
-        numbered = list(enumerate(sources, 1))
+        numbered = list(enumerate(sorted(sources, key=lambda source: source.time), 1))
         groups = []
         group = []
         length = 0
+        window = None
         for identifier, source in numbered:
+            hours, minutes = map(int, source.time.split(":")[:2])
+            next_window = (hours * 60 + minutes) // 2
             line = json.dumps({
                 "id": identifier, "type": "кадр" if source.visual else "речь", "text": source.text,
             }, ensure_ascii=False)
-            if group and length + len(line) > 8000:
+            if group and (window != next_window or length + len(line) > 8000 or len(group) >= 24):
                 groups.append(group)
                 group = []
                 length = 0
+            window = next_window
             group.append((identifier, line))
             length += len(line) + 1
         if group:
             groups.append(group)
         claims = []
+        failed_groups = []
         for group in groups:
-            claims.extend(self.claims("\n".join(line for _, line in group), {i for i, _ in group}))
+            try:
+                claims.extend(self.claims("\n".join(line for _, line in group), {i for i, _ in group}))
+            except (GemmaResponseError, httpx.HTTPError):
+                first, last = (numbered[group[index][0] - 1][1].time for index in (0, -1))
+                failed_groups.append(f"{first} — {last}")
         source_map = dict(numbered)
-        while len(claims) > 16:
-            merged = []
-            for start in range(0, len(claims), 16):
-                batch = claims[start:start + 16]
-                if len(batch) <= 10:
-                    merged.extend(batch)
-                    continue
-                refs = {ref for claim in batch for ref in claim["sources"]}
-                data = json.dumps(batch, ensure_ascii=False)
-                merged.extend(self.claims(data, refs) or batch[:10])
-            claims = merged
-        if len(groups) > 1 and claims:
-            refs = {ref for claim in claims for ref in claim["sources"]}
-            claims = self.claims(json.dumps(claims, ensure_ascii=False), refs) or claims
         blocks = {}
+        seen = set()
         for claim in claims:
             refs = [source_map[ref] for ref in claim["sources"]]
             if claim["kind"] == "visual":
                 refs = [source for source in refs if source.visual]
-            elif all(source.visual for source in refs):
-                continue
-            if refs:
+            else:
+                refs = [source for source in refs if not source.visual]
+            key = (claim["kind"], " ".join(claim["text"].casefold().split()).rstrip("."))
+            if refs and key not in seen:
+                seen.add(key)
                 times = ", ".join(f"[{time}]" for time in dict.fromkeys(source.time for source in refs))
                 blocks.setdefault(claim["kind"], []).append(f"- {render_plain(claim['text'])} {times}")
-        return "\n\n".join(
+        summary = "\n\n".join(
             f"### {heading}\n\n" + "\n".join(blocks[kind])
             for kind, heading in SUMMARY_SECTIONS.items() if kind in blocks
         )
+        if failed_groups:
+            ranges = "\n".join(f"- {item}" for item in failed_groups)
+            summary += f"\n\nНе удалось подготовить резюме для интервалов:\n{ranges}"
+        return summary.strip()

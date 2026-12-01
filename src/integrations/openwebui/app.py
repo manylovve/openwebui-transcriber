@@ -2,8 +2,13 @@ from urllib.parse import parse_qsl, urlencode
 
 from open_webui.main import app as webui
 
+from .provider import provider
+
 
 async def app(scope, receive, send):
+    if scope["type"] == "http" and scope["path"].startswith("/agent/v1/"):
+        await provider(scope, receive, send)
+        return
     if (
         scope["type"] == "http"
         and scope["method"] == "POST"
