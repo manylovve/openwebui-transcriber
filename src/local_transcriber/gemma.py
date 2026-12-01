@@ -4,6 +4,7 @@ import os
 import wave
 from pathlib import Path
 from urllib.parse import urlsplit
+
 import httpx
 
 from .media import RATE
@@ -57,7 +58,19 @@ class Gemma:
             raise GemmaResponseError("Invalid model response") from error
 
     def transcribe(self, samples):
-        return self.ask([
-            {"type": "input_audio", "input_audio": {"format": "wav", "data": wav_content(samples)}},
-            {"type": "text", "text": "Дословно транскрибируй русскую речь. Верни только текст речи. Если речи нет, верни пустой ответ."},
-        ], 350)
+        return self.ask(
+            [
+                {
+                    "type": "input_audio",
+                    "input_audio": {"format": "wav", "data": wav_content(samples)},
+                },
+                {
+                    "type": "text",
+                    "text": (
+                        "Дословно транскрибируй русскую речь. Верни только текст речи. "
+                        "Если речи нет, верни пустой ответ."
+                    ),
+                },
+            ],
+            350,
+        )

@@ -10,17 +10,16 @@ from fastapi.responses import Response, StreamingResponse
 from . import questions
 from .exports import report_text, sign_export, subtitle_text, verify_export
 from .gemma import GemmaResponseError
-from .jobs import Job, JobPaused
+from .jobs import Job, JobPausedError
 from .media import FORMATS, MAX_BYTES, MediaError
 from .schemas import Action, Source
 from .utils.markdown import render_plain
 from .utils.timecodes import timestamp
 
-
 router = APIRouter()
 
 
-def scope_of(request):
+def recording_scope(request: Request) -> tuple[str, str]:
     secret = request.app.state.recording_secret
     supplied = request.headers.get("x-transcriber-token", "")
     if not secret or not compare_digest(secret.encode(), supplied.encode()):
@@ -32,14 +31,14 @@ def scope_of(request):
     return owner, chat
 
 
-def events(iterator):
+def stream_recording_events(iterator):
     return StreamingResponse(
         (json.dumps(event, ensure_ascii=False) + "\n" for event in iterator),
         media_type="application/x-ndjson",
     )
 
 
-def run(state, scope, record):
+def run_recording(state, scope, record):
     store = state.storage
     identifier = record["id"]
     suffix = record["suffix"]
@@ -50,11 +49,11 @@ def run(state, scope, record):
             result = event.get("result")
             if result is not None:
                 if not store.finish(identifier, result):
-                    raise JobPaused
+                    raise JobPausedError
                 store.media_path(identifier, suffix).unlink(missing_ok=True)
                 event = {"result": {**result, "recording": identifier, "filename": record["name"]}}
             yield event
-    except JobPaused:
+    except JobPausedError:
         yield {"error": f"Задание приостановлено. /продолжить {identifier}"}
     except MediaError as error:
         if store.transition(scope, identifier, "running", "failed"):
@@ -68,7 +67,7 @@ def run(state, scope, record):
 
 @router.post("/recordings")
 def upload(request: Request, file: UploadFile):
-    scope = scope_of(request)
+    scope = recording_scope(request)
     state = request.app.state
     store = state.storage
     suffix = Path(file.filename or "").suffix.lower()
@@ -86,7 +85,7 @@ def upload(request: Request, file: UploadFile):
                 if length > MAX_BYTES:
                     raise HTTPException(413, "Размер файла превышает 200 МиБ.")
                 output.write(chunk)
-        return events(run(state, scope, store.get(scope, identifier)))
+        return stream_recording_events(run_recording(state, scope, store.get(scope, identifier)))
     except BaseException:
         try:
             if identifier:
@@ -99,7 +98,7 @@ def upload(request: Request, file: UploadFile):
 
 @router.post("/recordings/{identifier}/resume")
 def resume(request: Request, identifier: str):
-    scope = scope_of(request)
+    scope = recording_scope(request)
     state = request.app.state
     if not state.job.acquire(blocking=False):
         raise HTTPException(429, "Транскрибатор занят. Повторите позже.")
@@ -110,7 +109,7 @@ def resume(request: Request, identifier: str):
             raise HTTPException(404, "Задание не найдено в этом чате.")
         if not store.transition(scope, identifier, "paused", "running"):
             raise HTTPException(409, "Продолжить можно приостановленное задание.")
-        return events(run(state, scope, record))
+        return stream_recording_events(run_recording(state, scope, record))
     except BaseException:
         state.job.release()
         raise
@@ -118,18 +117,26 @@ def resume(request: Request, identifier: str):
 
 @router.post("/recordings/action")
 def action(request: Request, command: Action):
-    scope = scope_of(request)
+    scope = recording_scope(request)
     state = request.app.state
     store = state.storage
     rows = store.listing(scope)
-    listed = "\n".join(f"- {render_plain(row['name'])} — `{row['id']}` ({row['state']})" for row in rows)
+    listed = "\n".join(
+        f"- {render_plain(row['name'])} — `{row['id']}` ({row['state']})" for row in rows
+    )
     if command.action == "list":
         return {"markdown": listed or "В этом чате пока нет записей."}
     identifier = command.recording
     if not identifier:
         ready = [row for row in rows if row["state"] == "ready"]
         if len(ready) != 1:
-            return {"markdown": ("Выбери запись по названию и напиши `/вопрос ID | вопрос`.\n\n" + listed) if ready else "В этом чате пока нет завершённых записей."}
+            return {
+                "markdown": (
+                    "Выбери запись по названию и напиши `/вопрос ID | вопрос`.\n\n" + listed
+                )
+                if ready
+                else "В этом чате пока нет завершённых записей."
+            }
         identifier = ready[0]["id"]
     record = store.get(scope, identifier)
     if not record:
@@ -146,11 +153,14 @@ def action(request: Request, command: Action):
         raise HTTPException(409, "Запись ещё не готова.")
     result = record["result"]
     if command.action == "segments":
-        return {"markdown": "\n\n".join(
-            f"`{item['id']}` [{timestamp(item['start'])}–{timestamp(item['end'])}] "
-            + render_plain(item.get("text") or "Фрагмент не распознан")
-            for item in result["segments"]
-        ) or "В этой записи нет речевых фрагментов."}
+        return {
+            "markdown": "\n\n".join(
+                f"`{item['id']}` [{timestamp(item['start'])}–{timestamp(item['end'])}] "
+                + render_plain(item.get("text") or "Фрагмент не распознан")
+                for item in result["segments"]
+            )
+            or "В этой записи нет речевых фрагментов."
+        }
     if command.action == "export":
         if command.target not in {"md", "srt"}:
             raise HTTPException(400, "Выбери формат md или srt.")
@@ -183,14 +193,22 @@ def revise(state, scope, record, command):
         warning = f"Интервал {interval} не удалось распознать."
         result["warnings"] = [item for item in result["warnings"] if item != warning]
     else:
-        if command.target not in {str(n) for segment in result["segments"] for n in segment["speakers"]}:
+        if command.target not in {
+            str(n) for segment in result["segments"] for n in segment["speakers"]
+        }:
             raise HTTPException(404, "Спикер не найден.")
         result["speaker_names"][command.target] = text
     observations = [Source(item["time"], item["text"], True) for item in result["observations"]]
     updated = state.transcriber.render(
-        result["segments"], observations,
-        [warning for warning in result["warnings"] if warning != "Gemma не смогла составить резюме."],
-        result["has_audio"], result["speaker_names"],
+        result["segments"],
+        observations,
+        [
+            warning
+            for warning in result["warnings"]
+            if warning != "Gemma не смогла составить резюме."
+        ],
+        result["has_audio"],
+        result["speaker_names"],
     )
     if "duration" in result:
         updated["duration"] = result["duration"]
@@ -211,13 +229,22 @@ def download(request: Request, token: str):
         raise HTTPException(404)
     result = record["result"]
     name = Path(record["name"]).stem or "transcript"
-    safe_name = "".join(c if c.isalnum() or c in " -_." else "_" for c in name).strip(" .")[:100] or "transcript"
+    safe_name = (
+        "".join(c if c.isalnum() or c in " -_." else "_" for c in name).strip(" .")[:100]
+        or "transcript"
+    )
     if kind == "md":
         content = report_text(record["name"], result)
     else:
         content = subtitle_text(result)
     filename = quote(safe_name + "." + kind, safe="")
-    return Response(content, media_type="text/markdown" if kind == "md" else "text/plain", headers={
-        "Content-Disposition": f"attachment; filename=\"transcript.{kind}\"; filename*=UTF-8''{filename}",
-        "Cache-Control": "no-store",
-    })
+    return Response(
+        content,
+        media_type="text/markdown" if kind == "md" else "text/plain",
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename=\"transcript.{kind}\"; filename*=UTF-8''{filename}"
+            ),
+            "Cache-Control": "no-store",
+        },
+    )

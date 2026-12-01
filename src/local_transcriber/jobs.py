@@ -1,4 +1,4 @@
-class JobPaused(Exception):
+class JobPausedError(Exception):
     pass
 
 
@@ -12,7 +12,7 @@ class Job:
     def check(self):
         record = self.storage.get(self.scope, self.identifier)
         if not record or record["state"] != "running":
-            raise JobPaused
+            raise JobPausedError
 
     def save(self, key, value):
         self.checkpoint[key] = value

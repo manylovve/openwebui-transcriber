@@ -1,5 +1,6 @@
 import base64
 import subprocess
+
 import httpx
 
 from .diarization import Diarization, speaker_label, speech_windows
@@ -9,7 +10,6 @@ from .schemas import Source
 from .summaries import Summaries
 from .utils.markdown import render_plain
 from .utils.timecodes import timestamp
-
 
 ASR_CONTEXT_SAMPLES = RATE // 8
 
@@ -35,9 +35,11 @@ class Transcriber:
                 completed += 1
                 end = min(offset + 29 * RATE, stop)
                 segment = {
-                    "start": offset / RATE, "end": end / RATE,
+                    "start": offset / RATE,
+                    "end": end / RATE,
                     "speaker": speakers[0] if len(speakers) == 1 else None,
-                    "speakers": speakers, "overlap": len(speakers) > 1,
+                    "speakers": speakers,
+                    "overlap": len(speakers) > 1,
                 }
                 key = f"{offset}:{end}:{speakers}"
                 if job:
@@ -69,10 +71,29 @@ class Transcriber:
         for index in range(count):
             seconds = duration * (index + 0.5) / count
             args = [
-                self.media.ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
-                "-ss", str(seconds), "-f", demuxer, "-i", str(media), "-map", "0:v:0",
-                "-frames:v", "1", "-vf", "scale=768:768:force_original_aspect_ratio=decrease",
-                "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1",
+                self.media.ffmpeg,
+                "-nostdin",
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-ss",
+                str(seconds),
+                "-f",
+                demuxer,
+                "-i",
+                str(media),
+                "-map",
+                "0:v:0",
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=768:768:force_original_aspect_ratio=decrease",
+                "-f",
+                "image2pipe",
+                "-c:v",
+                "mjpeg",
+                "pipe:1",
             ]
             try:
                 frame = subprocess.run(args, check=True, capture_output=True, timeout=45)
@@ -80,14 +101,28 @@ class Transcriber:
                     missed += 1
                     continue
                 content = base64.b64encode(frame.stdout).decode("ascii")
-                observation = self.gemma.ask([
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{content}"}},
-                    {"type": "text", "text": "Одним или двумя предложениями по-русски передай читаемый текст и важные видимые детали. Описывай только то, что видно."},
-                ], 250)
+                observation = self.gemma.ask(
+                    [
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:image/jpeg;base64,{content}"},
+                        },
+                        {
+                            "type": "text",
+                            "text": (
+                                "Одним или двумя предложениями по-русски передай читаемый текст "
+                                "и важные видимые детали. Описывай только то, что видно."
+                            ),
+                        },
+                    ],
+                    250,
+                )
                 if observation:
                     time = timestamp(seconds)
                     previous = observations[-1] if observations else None
-                    if previous and " ".join(previous.text.casefold().split()) == " ".join(observation.casefold().split()):
+                    if previous and " ".join(previous.text.casefold().split()) == " ".join(
+                        observation.casefold().split()
+                    ):
                         start = previous.time.split("–", 1)[0]
                         observations[-1] = Source(f"{start}–{time}", previous.text, visual=True)
                     else:
@@ -109,7 +144,7 @@ class Transcriber:
             yield {"status": "Извлекаю аудио и определяю спикеров"}
             samples = self.media.decode(media, demuxer)
             if duration > 0:
-                samples = samples[:int(duration * RATE)]
+                samples = samples[: int(duration * RATE)]
             turns = self.diarization.speech(samples)
             if turns:
                 yield {"status": "Распознаю речь с помощью Gemma"}
@@ -141,11 +176,16 @@ class Transcriber:
             interval = f"{timestamp(segment['start'])}–{timestamp(segment['end'])}"
             label = speaker_label(segment["speakers"])
             if speaker_names:
-                label = ", ".join(speaker_names.get(str(number), f"Спикер {number}") for number in segment["speakers"])
+                label = ", ".join(
+                    speaker_names.get(str(number), f"Спикер {number}")
+                    for number in segment["speakers"]
+                )
                 if segment["overlap"]:
                     label += " (перекрытие голосов)"
             if "text" in segment:
-                lines.append(f"[{interval}] {render_plain(label)} — {render_plain(segment['text'])}")
+                lines.append(
+                    f"[{interval}] {render_plain(label)} — {render_plain(segment['text'])}"
+                )
                 speech_sources.append(Source(interval, f"{label} — {segment['text']}"))
             else:
                 warning = f"Интервал {interval} не удалось распознать."
@@ -165,15 +205,25 @@ class Transcriber:
         if lines:
             parts.append("## Расшифровка\n\n" + "\n\n".join(lines))
         elif not segments:
-            parts.append("В записи не обнаружена речь." if has_audio else "В видео нет звуковой дорожки.")
+            parts.append(
+                "В записи не обнаружена речь." if has_audio else "В видео нет звуковой дорожки."
+            )
         if observations:
-            parts.append("## Наблюдения по кадрам\n\n" + "\n\n".join(
-                f"[{source.time}] Кадр — {render_plain(source.text)}" for source in observations
-            ))
+            parts.append(
+                "## Наблюдения по кадрам\n\n"
+                + "\n\n".join(
+                    f"[{source.time}] Кадр — {render_plain(source.text)}" for source in observations
+                )
+            )
         parts.extend(warnings)
         return {
-            "markdown": "\n\n".join(parts), "segments": segments, "warnings": warnings,
-            "observations": [{"id": f"v{index}", "time": item.time, "text": item.text}
-                             for index, item in enumerate(observations, 1)],
-            "has_audio": has_audio, "speaker_names": speaker_names,
+            "markdown": "\n\n".join(parts),
+            "segments": segments,
+            "warnings": warnings,
+            "observations": [
+                {"id": f"v{index}", "time": item.time, "text": item.text}
+                for index, item in enumerate(observations, 1)
+            ],
+            "has_audio": has_audio,
+            "speaker_names": speaker_names,
         }

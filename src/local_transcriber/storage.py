@@ -21,7 +21,9 @@ class Storage:
             )""")
             db.execute("""CREATE INDEX IF NOT EXISTS recordings_scope
                 ON recordings (owner, chat, created)""")
-            db.execute("UPDATE recordings SET state='paused' WHERE state IN ('running','cancelling')")
+            db.execute(
+                "UPDATE recordings SET state='paused' WHERE state IN ('running','cancelling')"
+            )
 
     @contextmanager
     def connect(self):
@@ -36,8 +38,11 @@ class Storage:
     def create(self, scope, name, suffix):
         identifier = uuid4().hex
         with self.connect() as db:
-            db.execute("INSERT INTO recordings (id,owner,chat,name,suffix,state) VALUES (?,?,?,?,?,'running')",
-                       (identifier, *scope, name, suffix))
+            db.execute(
+                "INSERT INTO recordings (id,owner,chat,name,suffix,state) "
+                "VALUES (?,?,?,?,?,'running')",
+                (identifier, *scope, name, suffix),
+            )
         return identifier
 
     def media_path(self, identifier, suffix):
@@ -45,8 +50,9 @@ class Storage:
 
     def get(self, scope, identifier):
         with self.connect() as db:
-            row = db.execute("SELECT * FROM recordings WHERE owner=? AND chat=? AND id=?",
-                             (*scope, identifier)).fetchone()
+            row = db.execute(
+                "SELECT * FROM recordings WHERE owner=? AND chat=? AND id=?", (*scope, identifier)
+            ).fetchone()
         if row is None:
             return None
         record = dict(row)
@@ -56,40 +62,58 @@ class Storage:
 
     def listing(self, scope):
         with self.connect() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT id,name,state,version FROM recordings WHERE owner=? AND chat=? "
-                "ORDER BY created DESC, rowid DESC", scope)]
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT id,name,state,version FROM recordings WHERE owner=? AND chat=? "
+                    "ORDER BY created DESC, rowid DESC",
+                    scope,
+                )
+            ]
 
     def transition(self, scope, identifier, previous, state):
         with self.connect() as db:
-            return bool(db.execute(
-                "UPDATE recordings SET state=? WHERE owner=? AND chat=? AND id=? AND state=?",
-                (state, *scope, identifier, previous)).rowcount)
+            return bool(
+                db.execute(
+                    "UPDATE recordings SET state=? WHERE owner=? AND chat=? AND id=? AND state=?",
+                    (state, *scope, identifier, previous),
+                ).rowcount
+            )
 
     def save_checkpoint(self, identifier, checkpoint):
         with self.connect() as db:
-            db.execute("UPDATE recordings SET checkpoint=? WHERE id=?",
-                       (json.dumps(checkpoint, ensure_ascii=False), identifier))
+            db.execute(
+                "UPDATE recordings SET checkpoint=? WHERE id=?",
+                (json.dumps(checkpoint, ensure_ascii=False), identifier),
+            )
 
     def finish(self, identifier, result):
         with self.connect() as db:
-            return bool(db.execute(
-                "UPDATE recordings SET state='ready', result=?, checkpoint='{}', version=1 "
-                "WHERE id=? AND state='running'", (json.dumps(result, ensure_ascii=False), identifier)).rowcount)
+            return bool(
+                db.execute(
+                    "UPDATE recordings SET state='ready', result=?, checkpoint='{}', version=1 "
+                    "WHERE id=? AND state='running'",
+                    (json.dumps(result, ensure_ascii=False), identifier),
+                ).rowcount
+            )
 
     def revise(self, scope, identifier, version, result):
         with self.connect() as db:
-            return bool(db.execute(
-                "UPDATE recordings SET result=?, version=version+1 "
-                "WHERE owner=? AND chat=? AND id=? AND version=? AND state='ready'",
-                (json.dumps(result, ensure_ascii=False), *scope, identifier, version)).rowcount)
+            return bool(
+                db.execute(
+                    "UPDATE recordings SET result=?, version=version+1 "
+                    "WHERE owner=? AND chat=? AND id=? AND version=? AND state='ready'",
+                    (json.dumps(result, ensure_ascii=False), *scope, identifier, version),
+                ).rowcount
+            )
 
     def delete(self, scope, identifier):
         with self.connect() as db:
             row = db.execute(
                 "DELETE FROM recordings WHERE owner=? AND chat=? AND id=? "
                 "AND state NOT IN ('running','cancelling') RETURNING suffix",
-                (*scope, identifier)).fetchone()
+                (*scope, identifier),
+            ).fetchone()
         if row:
             self.media_path(identifier, row["suffix"]).unlink(missing_ok=True)
         return bool(row)

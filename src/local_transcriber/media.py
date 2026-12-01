@@ -1,16 +1,22 @@
-import shutil
-import os
 import json
+import os
+import shutil
 import subprocess
+
 import numpy as np
 
 RATE = 16000
 MAX_BYTES = 200 * 1024 * 1024
 MAX_SECONDS = 7200
 FORMATS = {
-    ".wav": "wav", ".mp3": "mp3", ".m4a": "mov", ".mp4": "mov", ".mkv": "matroska",
+    ".wav": "wav",
+    ".mp3": "mp3",
+    ".m4a": "mov",
+    ".mp4": "mov",
+    ".mkv": "matroska",
 }
 VIDEO = {".mp4", ".mkv"}
+
 
 class MediaError(Exception):
     pass
@@ -25,9 +31,18 @@ class Media:
 
     def inspect(self, media, demuxer):
         args = [
-            self.ffprobe, "-v", "error", "-protocol_whitelist", "file,pipe",
-            "-f", demuxer, "-show_entries", "stream=codec_type:format=duration",
-            "-of", "json", str(media),
+            self.ffprobe,
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-f",
+            demuxer,
+            "-show_entries",
+            "stream=codec_type:format=duration",
+            "-of",
+            "json",
+            str(media),
         ]
         try:
             result = subprocess.run(args, check=True, capture_output=True, timeout=45)
@@ -45,8 +60,23 @@ class Media:
 
     def decode(self, media, demuxer):
         args = [
-            self.ffmpeg, "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe",
-            "-f", demuxer, "-i", str(media), "-map", "0:a:0", "-ac", "1", "-ar", str(RATE),
+            self.ffmpeg,
+            "-nostdin",
+            "-v",
+            "error",
+            "-xerror",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-f",
+            demuxer,
+            "-i",
+            str(media),
+            "-map",
+            "0:a:0",
+            "-ac",
+            "1",
+            "-ar",
+            str(RATE),
         ]
         if demuxer in {"mov", "matroska"}:
             # Keep PCM samples on the media timeline across audio packet gaps and overlaps.

@@ -13,6 +13,7 @@
 
 - Код сервиса размещай в `src/local_transcriber/`, интеграцию Open WebUI — в `src/integrations/openwebui/`.
 - Для приёмки этой итерации используй аудио и видео длительностью до 10 минут включительно.
+- Перед публикацией проверяй Python-код командами `ruff check src` и `ruff format --check src`. Правила проекта заданы в `pyproject.toml`.
 
 ## Работа по спецификациям
 

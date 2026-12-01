@@ -1,4 +1,5 @@
 import json
+
 import httpx
 
 from .gemma import GemmaResponseError
@@ -64,7 +65,11 @@ class Summaries:
             if not isinstance(item, dict):
                 continue
             kind, text, sources = item.get("kind"), item.get("text"), item.get("sources")
-            if not isinstance(kind, str) or kind not in SUMMARY_SECTIONS or not isinstance(text, str):
+            if (
+                not isinstance(kind, str)
+                or kind not in SUMMARY_SECTIONS
+                or not isinstance(text, str)
+            ):
                 continue
             if not text.strip() or not isinstance(sources, list):
                 continue
@@ -82,9 +87,14 @@ class Summaries:
         for identifier, source in numbered:
             hours, minutes = map(int, source.time.split(":")[:2])
             next_window = (hours * 60 + minutes) // 2
-            line = json.dumps({
-                "id": identifier, "type": "кадр" if source.visual else "речь", "text": source.text,
-            }, ensure_ascii=False)
+            line = json.dumps(
+                {
+                    "id": identifier,
+                    "type": "кадр" if source.visual else "речь",
+                    "text": source.text,
+                },
+                ensure_ascii=False,
+            )
             if group and (window != next_window or length + len(line) > 8000 or len(group) >= 24):
                 groups.append(group)
                 group = []
@@ -98,7 +108,9 @@ class Summaries:
         failed_groups = []
         for group in groups:
             try:
-                claims.extend(self.claims("\n".join(line for _, line in group), {i for i, _ in group}))
+                claims.extend(
+                    self.claims("\n".join(line for _, line in group), {i for i, _ in group})
+                )
             except (GemmaResponseError, httpx.HTTPError):
                 first, last = (numbered[group[index][0] - 1][1].time for index in (0, -1))
                 failed_groups.append(f"{first} — {last}")
@@ -114,11 +126,16 @@ class Summaries:
             key = (claim["kind"], " ".join(claim["text"].casefold().split()).rstrip("."))
             if refs and key not in seen:
                 seen.add(key)
-                times = ", ".join(f"[{time}]" for time in dict.fromkeys(source.time for source in refs))
-                blocks.setdefault(claim["kind"], []).append(f"- {render_plain(claim['text'])} {times}")
+                times = ", ".join(
+                    f"[{time}]" for time in dict.fromkeys(source.time for source in refs)
+                )
+                blocks.setdefault(claim["kind"], []).append(
+                    f"- {render_plain(claim['text'])} {times}"
+                )
         summary = "\n\n".join(
             f"### {heading}\n\n" + "\n".join(blocks[kind])
-            for kind, heading in SUMMARY_SECTIONS.items() if kind in blocks
+            for kind, heading in SUMMARY_SECTIONS.items()
+            if kind in blocks
         )
         if failed_groups:
             ranges = "\n".join(f"- {item}" for item in failed_groups)

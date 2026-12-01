@@ -1,10 +1,12 @@
+import os
 from collections import Counter, defaultdict
 from pathlib import Path
-import os
+
 import numpy as np
 import sherpa_onnx
 
 from .media import RATE
+
 
 def speech_windows(turns, sample_count):
     speaker_numbers = {}
@@ -48,10 +50,14 @@ class Diarization:
             raise RuntimeError("Diarization model files are required")
         config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
             segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
-                pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(segmentation)),
+                pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(
+                    model=str(segmentation)
+                ),
                 num_threads=2,
             ),
-            embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(embedding), num_threads=2),
+            embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+                model=str(embedding), num_threads=2
+            ),
             clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.65),
             min_duration_on=0.2,
             min_duration_off=0.35,

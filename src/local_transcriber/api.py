@@ -24,7 +24,11 @@ async def lifespan(app):
     app.state.transcriber = Transcriber()
     app.state.job = threading.Lock()
     app.state.recording_secret = os.getenv("TRANSCRIBER_TOKEN", "")
-    app.state.storage = Storage(os.getenv("TRANSCRIBER_DATA_DIR", "transcriber-data")) if app.state.recording_secret else None
+    app.state.storage = (
+        Storage(os.getenv("TRANSCRIBER_DATA_DIR", "transcriber-data"))
+        if app.state.recording_secret
+        else None
+    )
     try:
         yield
     finally:
@@ -38,12 +42,19 @@ app.include_router(router)
 @app.get("/docs", include_in_schema=False)
 def swagger():
     assets = os.getenv("SWAGGER_ASSETS_DIR")
-    options = {
-        "swagger_js_url": "./docs/assets/swagger-ui-bundle.js",
-        "swagger_css_url": "./docs/assets/swagger-ui.css",
-    } if assets else {}
+    options = (
+        {
+            "swagger_js_url": "./docs/assets/swagger-ui-bundle.js",
+            "swagger_css_url": "./docs/assets/swagger-ui.css",
+        }
+        if assets
+        else {}
+    )
     return get_swagger_ui_html(
-        openapi_url="./openapi.json", title=f"{app.title} — Swagger UI", swagger_favicon_url="data:,", **options,
+        openapi_url="./openapi.json",
+        title=f"{app.title} — Swagger UI",
+        swagger_favicon_url="data:,",
+        **options,
     )
 
 
@@ -69,10 +80,12 @@ def health():
     summary="Загрузить аудио или видео",
     response_model=TranscriptionResult,
     response_model_exclude_unset=True,
-    responses={200: {"content": {"text/markdown": {}, "application/x-subrip": {}}},
-               413: {"description": "Файл слишком большой"},
-               415: {"description": "Формат файла не поддерживается"},
-               429: {"description": "Сервис занят"}},
+    responses={
+        200: {"content": {"text/markdown": {}, "application/x-subrip": {}}},
+        413: {"description": "Файл слишком большой"},
+        415: {"description": "Формат файла не поддерживается"},
+        429: {"description": "Сервис занят"},
+    },
 )
 def transcribe(file: UploadFile, format: Literal["json", "md", "srt"] = "json"):
     result = None
@@ -87,9 +100,13 @@ def transcribe(file: UploadFile, format: Literal["json", "md", "srt"] = "json"):
     content = report_text(name, result) if format == "md" else subtitle_text(result)
     media_type = "text/markdown" if format == "md" else "application/x-subrip"
     filename = quote(f"{Path(name).stem}.{format}", safe="")
-    return Response(content, media_type=media_type, headers={
-        "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
-    })
+    return Response(
+        content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+        },
+    )
 
 
 @app.post("/transcribe/events")

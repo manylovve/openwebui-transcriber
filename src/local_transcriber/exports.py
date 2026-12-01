@@ -1,8 +1,8 @@
+import json
 import time
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from hashlib import sha256
 from hmac import compare_digest, digest
-import json
 
 from .utils.markdown import render_plain
 from .utils.timecodes import timestamp
@@ -20,7 +20,9 @@ def subtitle_text(result):
             continue
         start = timestamp(segment["start"]).replace(".", ",")
         end = timestamp(segment["end"]).replace(".", ",")
-        labels = ", ".join(result["speaker_names"].get(str(n), f"Спикер {n}") for n in segment["speakers"])
+        labels = ", ".join(
+            result["speaker_names"].get(str(n), f"Спикер {n}") for n in segment["speakers"]
+        )
         # Remove styling and embedded cue boundaries from user-edited text.
         text = " ".join(segment["text"].split()).replace("<", "‹").replace(">", "›")
         labels = labels.replace("<", "‹").replace(">", "›")
@@ -29,7 +31,9 @@ def subtitle_text(result):
 
 
 def sign_export(secret, scope, identifier, kind):
-    payload = urlsafe_b64encode(json.dumps([*scope, identifier, kind, int(time.time()) + 900]).encode())
+    payload = urlsafe_b64encode(
+        json.dumps([*scope, identifier, kind, int(time.time()) + 900]).encode()
+    )
     signature = digest(secret.encode(), payload, sha256).hex()
     return payload.decode().rstrip("=") + "." + signature
 

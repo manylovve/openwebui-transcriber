@@ -8,15 +8,14 @@ from fastapi.responses import StreamingResponse
 from open_webui.models.chats import Chats
 from open_webui.socket.main import get_event_emitter
 
-from .agent import Agent
+from .agent import TranscriptionAgent
 
-
-MODEL = "local_transcriber"
+MODEL_ID = "local_transcriber"
 provider = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
-def authorized_agent(request):
-    agent = Agent()
+def authorized_agent(request: Request) -> TranscriptionAgent:
+    agent = TranscriptionAgent()
     supplied = request.headers.get("authorization", "")
     if not agent.token or not compare_digest(supplied.encode(), f"Bearer {agent.token}".encode()):
         raise HTTPException(401, "Требуется ключ локального подключения.")
@@ -26,15 +25,23 @@ def authorized_agent(request):
 @provider.get("/agent/v1/models")
 def models(request: Request):
     authorized_agent(request)
-    return {"object": "list", "data": [
-        {"id": MODEL, "object": "model", "name": "Локальный транскрибатор", "owned_by": "local"}
-    ]}
+    return {
+        "object": "list",
+        "data": [
+            {
+                "id": MODEL_ID,
+                "object": "model",
+                "name": "Локальный транскрибатор",
+                "owned_by": "local",
+            }
+        ],
+    }
 
 
 @provider.post("/agent/v1/chat/completions")
 async def completion(request: Request, body: dict):
     agent = authorized_agent(request)
-    if body.get("model") != MODEL:
+    if body.get("model") != MODEL_ID:
         raise HTTPException(404, "Модель не найдена.")
     user_id = request.headers.get("x-agent-user", "")
     chat_id = request.headers.get("x-agent-chat", "")
@@ -54,25 +61,48 @@ async def completion(request: Request, body: dict):
         if not turn or turn.get("role") != "user":
             return "Отправьте новое сообщение с файлом."
         message = turn.get("content")
-        emitter = await get_event_emitter({
-            "user_id": user_id, "chat_id": chat_id, "message_id": response_id,
-        }) if response_id else None
-        return await agent.respond(user_id, chat_id, message if isinstance(message, str) else "",
-                                   turn.get("files") or [], emitter)
+        emitter = (
+            await get_event_emitter(
+                {
+                    "user_id": user_id,
+                    "chat_id": chat_id,
+                    "message_id": response_id,
+                }
+            )
+            if response_id
+            else None
+        )
+        return await agent.respond(
+            user_id,
+            chat_id,
+            message if isinstance(message, str) else "",
+            turn.get("files") or [],
+            emitter,
+        )
 
-    base = {"id": f"chatcmpl-{uuid4().hex}", "model": MODEL, "created": int(time())}
+    base = {"id": f"chatcmpl-{uuid4().hex}", "model": MODEL_ID, "created": int(time())}
     if not body.get("stream"):
-        return {**base, "object": "chat.completion", "choices": [{
-            "index": 0, "message": {"role": "assistant", "content": await answer()}, "finish_reason": "stop",
-        }]}
+        return {
+            **base,
+            "object": "chat.completion",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": await answer()},
+                    "finish_reason": "stop",
+                }
+            ],
+        }
 
     async def stream():
         yield ": Обработка началась\n\n"
         content = await answer()
         for delta, reason in (({"role": "assistant", "content": content}, None), ({}, "stop")):
-            chunk = {**base, "object": "chat.completion.chunk", "choices": [
-                {"index": 0, "delta": delta, "finish_reason": reason}
-            ]}
+            chunk = {
+                **base,
+                "object": "chat.completion.chunk",
+                "choices": [{"index": 0, "delta": delta, "finish_reason": reason}],
+            }
             yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"
 
